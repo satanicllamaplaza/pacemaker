@@ -1,6 +1,6 @@
-# Pace-Maker v1.0
+# PaceMaker v1.0
 
-Pace-Maker is a REAPER Lua tool for detecting quiet regions and tightening spoken-word audio.
+PaceMaker is a REAPER Lua tool for detecting quiet regions and tightening spoken-word audio.
 
 ## What's new in v1.0
 
@@ -35,21 +35,21 @@ The action scripts can be stored anywhere; keep the main script and action scrip
 
 | Action | Behaviour |
 |---|---|
-| Pace-Maker - Rescan | Forces a fresh analysis of the one selected audio item. |
-| Pace-Maker - Trim Clip Edges | Refreshes analysis if needed, then trims eligible quiet audio from the selected item's beginning/end. |
-| Pace-Maker - Cut and Scoot | Refreshes analysis if needed, then removes detected internal quiet regions and reduces the gaps according to Remaining Gap. |
-| Pace-Maker - Sentence Spacing | Moves the selected item to the configured sentence pause after the nearest preceding item on the same track. |
-| Pace-Maker - Paragraph Spacing | Same operation using the paragraph pause value. |
+| PaceMaker - Rescan | Forces a fresh analysis of the one selected audio item. |
+| PaceMaker - Trim Clip Edges | Refreshes analysis if needed, then trims eligible quiet audio from the selected item's beginning/end. |
+| PaceMaker - Cut and Scoot | Refreshes analysis if needed, then removes detected internal quiet regions and reduces the gaps according to Remaining Gap. |
+| PaceMaker - Sentence Spacing | Moves the selected item to the configured sentence pause after the nearest preceding item on the same track. |
+| PaceMaker - Paragraph Spacing | Same operation using the paragraph pause value. |
 
 ## Suggested workflow
 
-1. Run the main Pace-Maker script once.
+1. Run the main PaceMaker script once.
 2. Select one audio item in REAPER (60 seconds or shorter).
 3. Wait briefly for the waveform and quiet-region highlights to update.
 4. Press the shortcut for Trim Clip Edges or Cut & Scoot.
-5. Select the next item and continue. Pace-Maker will analyse it automatically.
+5. Select the next item and continue. PaceMaker will analyse it automatically.
 
-You do not need to click the Pace-Maker window to use its Action List shortcuts. The main script must remain running in the background.
+You do not need to click the PaceMaker window to use its Action List shortcuts. The main script must remain running in the background.
 
 ## Settings and behaviour
 
@@ -69,16 +69,18 @@ You do not need to click the Pace-Maker window to use its Action List shortcuts.
   - Cancelled for MIDI takes, reversed takes, or takes with stretch markers.
   - Multiple audio takes are trimmed together.
   - The item must contain audio above the threshold; a completely quiet item is left untouched.
-- **Cut & Scoot** removes internal quiet regions only (regions touching the item's absolute start or end are excluded), splits the item into surviving pieces, and leaves each piece as a separate item with no ripple editing. Each gap is shortened to the Remaining Gap percentage, fades are applied to newly exposed piece edges, and one undo point is created per operation. If an edit fails partway through, Pace-Maker attempts to roll the undo block back.
+- **Cut & Scoot** removes internal quiet regions only (regions touching the item's absolute start or end are excluded), splits the item into surviving pieces, and leaves each piece as a separate item with no ripple editing. Each gap is shortened to the Remaining Gap percentage, fades are applied to newly exposed piece edges, and one undo point is created per operation. If an edit fails partway through, PaceMaker attempts to roll the undo block back.
 - **Clip spacing presets** move the selected item so it starts the chosen pause after the nearest preceding clip on the same track. The preceding clip is the one with the latest ending position among items that start before the selected item. The tool requires exactly one selected item and a preceding item; it does not use ripple editing or resolve collisions with later items.
   - Click a millisecond field to edit it. Type digits, use Backspace to delete, press Enter to commit, or press Esc to cancel. Clicking elsewhere (or switching to the other field) commits the edited value. Press the adjacent **APPLY** button to move the selected clip.
 
 ## Selection and safety
 
-- Pace-Maker requires exactly one selected media item for analysis and editing.
+- PaceMaker requires exactly one selected media item for analysis and editing.
 - Selecting no items or multiple items clears the current analysis and displays a status message.
+- Buttons are greyed out whenever their action is not currently performable: RESCAN needs one analysable audio item of 60 seconds or less, TRIM CLIP EDGES needs edge audio eligible for trimming, CUT & SCOOT needs at least one internal quiet region, and both APPLY buttons need exactly one selected item with a preceding item on the same track.
+- In the waveform preview, edge quiet regions are highlighted exclusively for Trim Clip Edges. Internal quiet regions are highlighted for Cut & Scoot.
 - Automatic analysis never trims, splits, deletes, or moves media.
-- **Analysis is refused for any clip longer than 60 seconds.** The current analysis is cleared and Pace-Maker displays a status message instead of scanning.
+- **Analysis is refused for any clip longer than 60 seconds.** The current analysis is cleared and PaceMaker displays "Clip is too long. Only clips up to 60 seconds are processable." instead of scanning.
 - Trim Clip Edges and Cut & Scoot operate only on the currently selected item after validating that the analysis matches it.
 - Spacing presets require exactly one selected item and move only that item.
 - Cut & Scoot leaves surviving pieces as separate items and does not use ripple editing.
@@ -104,4 +106,4 @@ The internal ExtState namespace is kept stable across releases so existing saved
 
 ## Testing note
 
-Pace-Maker edits audio and relies on REAPER's undo system. Before using v1.0 on important recordings, test it on a duplicated item or a copy of the project. In particular verify automatic selection changes, the 60-second analysis limit, each Action List command, failed-edit rollback, and one-undo-point behaviour.
+PaceMaker edits audio and relies on REAPER's undo system. Before using v1.0 on important recordings, test it on a duplicated item or a copy of the project. In particular verify automatic selection changes, the 60-second analysis limit, each Action List command, failed-edit rollback, and one-undo-point behaviour.

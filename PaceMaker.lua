@@ -2,7 +2,7 @@
 
 
 --[[
-    Pace-Maker
+    PaceMaker
     Version 1.0
 
     Features:
@@ -33,7 +33,7 @@
       - One undo point per Trim Clip Edges operation
 ]]
 
-local SCRIPT_NAME = "Pace-Maker"
+local SCRIPT_NAME = "PaceMaker"
 local VERSION = "1.0"
 
 ------------------------------------------------------------
@@ -46,10 +46,10 @@ local WINDOW_SAMPLES = math.floor(SAMPLE_RATE * WINDOW_SECONDS)
 local CHANNELS = 2
 
 local INITIAL_WIDTH = 1000
-local INITIAL_HEIGHT = 800
+local INITIAL_HEIGHT = 860
 
 local MIN_WIDTH = 600
-local MIN_HEIGHT = 780
+local MIN_HEIGHT = 840
 
 -- Detection settings
 local threshold_db = -55
@@ -58,6 +58,9 @@ local transition_ms = 50
 
 -- Hard safety limit: analysis is refused for clips longer than this.
 local MAX_SCAN_SECONDS = 60
+
+-- Tolerance for deciding whether a region touches an item edge.
+local EDGE_EPSILON = 0.000001
 
 -- Automatic fades applied only to newly created edit boundaries.
 local fade_ms = 10
@@ -384,7 +387,7 @@ local function analyze_item()
     refined_edge_trim_start = nil
     refined_edge_trim_end = nil
 
-    -- Pace-Maker deliberately works with exactly one selected item.
+    -- PaceMaker deliberately works with exactly one selected item.
     if reaper.CountSelectedMediaItems(0) ~= 1 then
         return false, "Select exactly one audio item."
     end
@@ -415,8 +418,7 @@ local function analyze_item()
 
     if item_length > MAX_SCAN_SECONDS then
         return false, string.format(
-            "Clip is too long to analyse: %.1f s (limit: %d s).",
-            item_length,
+            "Clip is too long. Only clips up to %d seconds are processable.",
             MAX_SCAN_SECONDS
         )
     end
@@ -545,8 +547,14 @@ local function rebuild_regions()
         end
 
         local raw_length = region_end - region_start
+        local touches_item_edge =
+            region_start <= EDGE_EPSILON
+            or region_end >= item_length - EDGE_EPSILON
 
-        if raw_length >= minimum_length then
+        -- Edge regions belong exclusively to Trim Clip Edges. Keeping them
+        -- out of `regions` prevents them being highlighted or edited as
+        -- Cut & Scoot regions.
+        if raw_length >= minimum_length and not touches_item_edge then
 
             local safe_start = region_start + transition
             local safe_end = region_end - transition
@@ -804,6 +812,121 @@ update_edge_refinement = function()
 end
 
 ------------------------------------------------------------
+-- UI ACTION AVAILABILITY
+------------------------------------------------------------
+
+local function get_single_selected_item()
+    if reaper.CountSelectedMediaItems(0) ~= 1 then
+        return nil
+    end
+
+    local selected_item = reaper.GetSelectedMediaItem(0, 0)
+
+    if not selected_item
+        or not reaper.ValidatePtr2(0, selected_item, "MediaItem*") then
+        return nil
+    end
+
+    return selected_item
+end
+
+local function find_preceding_item(selected_item, known_track)
+    local track = known_track or reaper.GetMediaItem_Track(selected_item)
+
+    if not track then
+        return nil, nil, nil
+    end
+
+    local selected_position = reaper.GetMediaItemInfo_Value(
+        selected_item,
+        "D_POSITION"
+    )
+
+    local previous_item = nil
+    local previous_end = nil
+    local item_count = reaper.CountTrackMediaItems(track)
+
+    -- The nearest preceding clip is the one that starts before the selected
+    -- item and has the latest ending position on the same track.
+    for i = 0, item_count - 1 do
+
+        local candidate = reaper.GetTrackMediaItem(track, i)
+
+        if candidate ~= selected_item then
+
+            local candidate_start = reaper.GetMediaItemInfo_Value(
+                candidate,
+                "D_POSITION"
+            )
+
+            if candidate_start < selected_position then
+
+                local candidate_length = reaper.GetMediaItemInfo_Value(
+                    candidate,
+                    "D_LENGTH"
+                )
+
+                local candidate_end = candidate_start + candidate_length
+
+                if not previous_end or candidate_end > previous_end then
+                    previous_item = candidate
+                    previous_end = candidate_end
+                end
+            end
+        end
+    end
+
+    return previous_item, previous_end, selected_position
+end
+
+local function get_action_availability()
+    local availability = {
+        rescan = false,
+        trim = false,
+        cut = false,
+        spacing = false
+    }
+
+    local selected_item = get_single_selected_item()
+
+    if not selected_item then
+        return availability
+    end
+
+    local selected_take = reaper.GetActiveTake(selected_item)
+    local selected_length = reaper.GetMediaItemInfo_Value(
+        selected_item,
+        "D_LENGTH"
+    )
+
+    local scan_eligible =
+        selected_take ~= nil
+        and not reaper.TakeIsMIDI(selected_take)
+        and selected_length ~= nil
+        and selected_length > 0
+        and selected_length <= MAX_SCAN_SECONDS
+
+    availability.rescan = scan_eligible
+    availability.spacing = find_preceding_item(selected_item) ~= nil
+
+    local analysis_matches_selection =
+        scan_eligible
+        and item == selected_item
+        and take == selected_take
+        and #measurements > 0
+        and math.abs(item_length - selected_length) <= 0.000001
+
+    if analysis_matches_selection then
+        local trim_start, trim_end = calculate_edge_trim_amounts()
+
+        availability.trim = trim_start > 0 or trim_end > 0
+        availability.cut = #regions > 0
+    end
+
+    return availability
+end
+
+------------------------------------------------------------
 -- SCAN
 ------------------------------------------------------------
 
@@ -959,8 +1082,8 @@ local function perform_cut_and_scoot()
 
     for _, region in ipairs(regions) do
 
-        if region.start_offset > 0.000001
-            and region.end_offset < item_length - 0.000001 then
+        if region.raw_start > EDGE_EPSILON
+            and region.raw_end < item_length - EDGE_EPSILON then
 
             editable_regions[#editable_regions + 1] = region
         end
@@ -1233,7 +1356,7 @@ local function perform_cut_and_scoot()
 
     reaper.Undo_EndBlock2(
         0,
-        "Pace-Maker: Cut & Scoot",
+        "PaceMaker: Cut & Scoot",
         -1
     )
 
@@ -1409,7 +1532,9 @@ local function draw_waveform(layout)
 
     if item and item_length > 0 then
 
-        -- Quiet-region highlights
+        -- Internal quiet-region highlights for Cut & Scoot. Edge regions
+        -- are excluded from `regions` and shown only by the trim
+        -- highlights below.
         for _, region in ipairs(regions) do
 
             local rx = x +
@@ -1582,7 +1707,7 @@ local function draw_checkbox(x, y, label, checked)
     draw_text(x + 25, y - 1, label, 14)
 end
 
-local function draw_controls(layout)
+local function draw_controls(layout, availability)
 
     local y = layout.controls_y
 
@@ -1724,7 +1849,7 @@ local function draw_controls(layout)
             controls.button_w,
             controls.button_h,
             button_label,
-            true,
+            availability.spacing,
             false
         )
     end
@@ -1749,7 +1874,7 @@ local function draw_controls(layout)
         layout.button_w,
         layout.button_h,
         "RESCAN",
-        true,
+        availability.rescan,
         false
     )
 
@@ -1759,7 +1884,7 @@ local function draw_controls(layout)
         layout.button_w,
         layout.button_h,
         "TRIM CLIP EDGES",
-        item ~= nil and #measurements > 0,
+        availability.trim,
         false
     )
 
@@ -1769,7 +1894,7 @@ local function draw_controls(layout)
         layout.button_w,
         layout.button_h,
         "CUT & SCOOT",
-        item ~= nil and #regions > 0,
+        availability.cut,
         false
     )
 end
@@ -1908,43 +2033,8 @@ local function apply_clip_spacing_preset(pause_ms)
         return false
     end
 
-    local selected_position = reaper.GetMediaItemInfo_Value(
-        selected_item,
-        "D_POSITION"
-    )
-
-    local previous_item = nil
-    local previous_end = nil
-    local item_count = reaper.CountTrackMediaItems(track)
-
-    -- Find the item on this same track that begins before the selected
-    -- item and has the latest ending position. This is the nearest
-    -- preceding clip, even if the current gap is very large.
-    for i = 0, item_count - 1 do
-
-        local candidate = reaper.GetTrackMediaItem(track, i)
-
-        if candidate ~= selected_item then
-            local candidate_start = reaper.GetMediaItemInfo_Value(
-                candidate,
-                "D_POSITION"
-            )
-
-            if candidate_start < selected_position then
-                local candidate_length = reaper.GetMediaItemInfo_Value(
-                    candidate,
-                    "D_LENGTH"
-                )
-
-                local candidate_end = candidate_start + candidate_length
-
-                if not previous_end or candidate_end > previous_end then
-                    previous_item = candidate
-                    previous_end = candidate_end
-                end
-            end
-        end
-    end
+    local previous_item, previous_end, selected_position =
+        find_preceding_item(selected_item, track)
 
     if not previous_item then
         status_message = "No preceding clip was found on the selected clip's track."
@@ -1977,7 +2067,7 @@ local function apply_clip_spacing_preset(pause_ms)
     if not moved then
         reaper.Undo_EndBlock2(
             0,
-            "Pace-Maker: Apply clip spacing preset (cancelled)",
+            "PaceMaker: Apply clip spacing preset (cancelled)",
             -1
         )
         reaper.UpdateArrange()
@@ -1987,7 +2077,7 @@ local function apply_clip_spacing_preset(pause_ms)
 
     reaper.Undo_EndBlock2(
         0,
-        string.format("Pace-Maker: Set clip pause to %d ms", pause_ms),
+        string.format("PaceMaker: Set clip pause to %d ms", pause_ms),
         -1
     )
 
@@ -2193,13 +2283,13 @@ local function perform_trim_clip_edges()
     reaper.PreventUIRefresh(-1)
 
     if not length_ok then
-        reaper.Undo_EndBlock2(0, "Pace-Maker: Trim clip edges (cancelled)", -1)
+        reaper.Undo_EndBlock2(0, "PaceMaker: Trim clip edges (cancelled)", -1)
         return false, "REAPER could not complete the edge trim. The clip was restored."
     end
 
     reaper.Undo_EndBlock2(
         0,
-        "Pace-Maker: Trim quiet clip edges",
+        "PaceMaker: Trim quiet clip edges",
         -1
     )
 
@@ -2500,6 +2590,7 @@ local function handle_mouse()
     if clicked then
 
         local slider_y = layout.controls_y
+        local availability = get_action_availability()
 
         -- Commit an edited preset value before changing focus or
         -- clicking somewhere else.
@@ -2602,7 +2693,9 @@ local function handle_mouse()
             layout.button_w,
             layout.button_h
         ) then
-            handle_scan()
+            if availability.rescan then
+                handle_scan()
+            end
 
         ----------------------------------------------------
         -- Trim Clip Edges button
@@ -2615,7 +2708,7 @@ local function handle_mouse()
             layout.button_w,
             layout.button_h
         ) then
-            if item ~= nil and #measurements > 0 then
+            if availability.trim then
                 handle_trim_clip_edges()
             end
 
@@ -2630,7 +2723,7 @@ local function handle_mouse()
             layout.button_w,
             layout.button_h
         ) then
-            if item ~= nil and #regions > 0 then
+            if availability.cut then
                 handle_cut_and_scoot()
             end
 
@@ -2663,7 +2756,9 @@ local function handle_mouse()
             layout.sentence_controls.button_w,
             layout.sentence_controls.button_h
         ) then
-            apply_clip_spacing_preset(sentence_pause_ms)
+            if availability.spacing then
+                apply_clip_spacing_preset(sentence_pause_ms)
+            end
 
         ----------------------------------------------------
         -- Paragraph spacing preset button
@@ -2676,7 +2771,9 @@ local function handle_mouse()
             layout.paragraph_controls.button_w,
             layout.paragraph_controls.button_h
         ) then
-            apply_clip_spacing_preset(paragraph_pause_ms)
+            if availability.spacing then
+                apply_clip_spacing_preset(paragraph_pause_ms)
+            end
 
         end
     end
@@ -2706,10 +2803,11 @@ local function draw_gui()
     draw_background()
 
     local layout = get_layout()
+    local availability = get_action_availability()
 
     draw_header()
     draw_waveform(layout)
-    draw_controls(layout)
+    draw_controls(layout, availability)
 
     gfx.update()
 end
