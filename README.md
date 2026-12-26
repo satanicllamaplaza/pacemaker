@@ -51,6 +51,8 @@ The action scripts can be stored anywhere; keep the main script and action scrip
 
 You do not need to click the PaceMaker window to use its Action List shortcuts. The main script must remain running in the background.
 
+The window is resizable and the layout is anchored bottom-up, so the action buttons stay visible at any supported window height.
+
 ## Settings and behaviour
 
 ### Detection settings

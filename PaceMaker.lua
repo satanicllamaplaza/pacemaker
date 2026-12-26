@@ -46,10 +46,10 @@ local WINDOW_SAMPLES = math.floor(SAMPLE_RATE * WINDOW_SECONDS)
 local CHANNELS = 2
 
 local INITIAL_WIDTH = 1000
-local INITIAL_HEIGHT = 860
+local INITIAL_HEIGHT = 720
 
 local MIN_WIDTH = 600
-local MIN_HEIGHT = 840
+local MIN_HEIGHT = 640
 
 -- Detection settings
 local threshold_db = -55
@@ -1410,29 +1410,40 @@ local function get_layout()
     local layout = {}
 
     layout.margin = margin
+    layout.controls_w = content_width
+
+    -- Lay the window out from the bottom up so the action buttons always
+    -- stay inside the visible window, regardless of its height. The
+    -- waveform absorbs whatever vertical space remains above the controls.
+    local bottom_margin = 28
+    layout.button_h = 38
+    layout.button_y = height - bottom_margin - layout.button_h
+
+    layout.preset_button_h = 34
+    local preset_input_y = layout.button_y - 19 - layout.preset_button_h
+    layout.preset_y = preset_input_y - 23
+    layout.controls_y = layout.preset_y - 294
 
     layout.wave_x = margin
     layout.wave_y = 92
     layout.wave_w = content_width
-    layout.wave_h = math.max(120, height * 0.30)
-
-    layout.controls_y = layout.wave_y + layout.wave_h + 38
+    layout.wave_h = math.max(
+        30,
+        layout.controls_y - 38 - layout.wave_y
+    )
 
     layout.slider_x = margin + 180
     -- Reserve space on the right for the longest value label
     -- (for example "-80.0 dBFS").
     layout.slider_w = math.max(100, content_width - 295)
 
-    layout.preset_y = layout.controls_y + 294
     layout.preset_group_gap = 18
     layout.preset_group_w = (content_width - layout.preset_group_gap) / 2
 
     layout.sentence_x = margin
     layout.paragraph_x = margin + layout.preset_group_w + layout.preset_group_gap
     layout.preset_input_w = 76
-    layout.preset_button_h = 34
 
-    local preset_input_y = layout.preset_y + 23
     local preset_button_w = layout.preset_group_w
         - layout.preset_input_w - 10
 
@@ -1458,9 +1469,7 @@ local function get_layout()
         button_h = layout.preset_button_h
     }
 
-    layout.button_y = layout.controls_y + 370
     layout.button_w = (content_width - 32) / 3
-    layout.button_h = 38
 
     layout.scan_x = margin
     layout.trim_x = margin + layout.button_w + 16
@@ -1691,7 +1700,7 @@ local function draw_button(x, y, w, h, label, enabled, highlighted)
     end
 end
 
-local function draw_checkbox(x, y, label, checked)
+local function draw_checkbox(x, y, label, checked, helper_text)
     gfx.set(0.27, 0.23, 0.19, 1)
     gfx.rect(x, y, 16, 16, 1)
 
@@ -1705,6 +1714,18 @@ local function draw_checkbox(x, y, label, checked)
     end
 
     draw_text(x + 25, y - 1, label, 14)
+
+    if helper_text and helper_text ~= "" then
+        gfx.setfont(1, "Arial", 14)
+        local label_width = gfx.measurestr(label)
+        draw_text(
+            x + 25 + label_width + 12,
+            y + 1,
+            helper_text,
+            12,
+            0.60, 0.57, 0.48
+        )
+    end
 end
 
 local function draw_controls(layout, availability)
@@ -1778,7 +1799,8 @@ local function draw_controls(layout, availability)
         28,
         y + 214,
         "Intelligent boundaries",
-        intelligent_boundaries
+        intelligent_boundaries,
+        "(automatically adjust cuts to the quietest detectable area)"
     )
 
     draw_text(
@@ -2676,7 +2698,7 @@ local function handle_mouse()
         elseif point_inside(
             mouse_x, mouse_y,
             28, slider_y + 210,
-            220, 24
+            layout.controls_w, 24
         ) then
             intelligent_boundaries = not intelligent_boundaries
             rebuild_regions()
