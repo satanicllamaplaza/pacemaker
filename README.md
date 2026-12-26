@@ -6,12 +6,13 @@ Pace-Maker is a REAPER Lua tool for detecting quiet regions and tightening spoke
 
 - Automatically analyses the currently selected audio item.
 - Waits 200 ms after a selection change before analysing, avoiding needless scans while quickly clicking around.
+- Refuses to analyse clips longer than 60 seconds so long recordings cannot freeze REAPER.
 - Keeps a manual **RESCAN** button and a matching Action List command.
 - Adds five REAPER Action List command scripts for user-assignable keyboard shortcuts.
-- Remembers all detection, display, gap, and clip-spacing settings between sessions.
-- Failed audio-accessor reads now stop analysis instead of being treated as silence.
+- Remembers all detection, display, gap, fade, and clip-spacing settings between sessions.
+- Failed audio-accessor reads during the main analysis pass now stop analysis instead of being treated as silence.
 
-Automatic analysis is read-only. It does not edit audio. Editing only happens when you deliberately run Trim Clip Edges or Cut & Scoot.
+Automatic analysis is read-only. It never edits audio. Project edits happen only when you deliberately run Trim Clip Edges, Cut & Scoot, or one of the clip-spacing actions or preset buttons.
 
 ## Files
 
@@ -43,35 +44,64 @@ The action scripts can be stored anywhere; keep the main script and action scrip
 ## Suggested workflow
 
 1. Run the main Pace-Maker script once.
-2. Select one audio item in REAPER.
+2. Select one audio item in REAPER (60 seconds or shorter).
 3. Wait briefly for the waveform and quiet-region highlights to update.
 4. Press the shortcut for Trim Clip Edges or Cut & Scoot.
 5. Select the next item and continue. Pace-Maker will analyse it automatically.
 
 You do not need to click the Pace-Maker window to use its Action List shortcuts. The main script must remain running in the background.
 
+## Settings and behaviour
+
+### Detection settings
+
+- **Maximum volume** (`-80` to `-20` dBFS, default `-55`): 10 ms analysis windows at or below this RMS level are treated as quiet.
+- **Minimum region length** (`50` to `1000` ms, default `250`): quiet regions shorter than this are not reported or edited by Cut & Scoot. Trim Clip Edges ignores this setting.
+- **Transition duration** (`0` to `200` ms, default `50`): safety margin trimmed from each side of a detected quiet region. Boundary refinement searches a band twice as wide as this value.
+- **Waveform size** (`0.5x` to `12x`, default `5x`): display-only waveform vertical scale.
+- **Remaining gap** (`0` to `100%`, default `50%`): percentage of each edited internal quiet gap left behind by Cut & Scoot.
+- **Default fade** (`0` to `100` ms, default `10` ms): fade-in/fade-out length applied only to newly created cut boundaries. It is clamped so a fade cannot exceed half of a short piece.
+- **Intelligent boundaries** (default on): refines each detected boundary using local RMS analysis. The search span is twice Transition Duration and picks the absolute lowest-RMS candidate, regardless of distance from the original boundary; it does not rely on zero-crossings alone.
+
+### Editing actions
+
+- **Trim Clip Edges** trims quiet audio from the start and/or end of the loaded item. A start trim moves the item's position and adjusts every take's source offset; an end trim only shortens the item. New fades are applied at trimmed boundaries.
+  - Cancelled for MIDI takes, reversed takes, or takes with stretch markers.
+  - Multiple audio takes are trimmed together.
+  - The item must contain audio above the threshold; a completely quiet item is left untouched.
+- **Cut & Scoot** removes internal quiet regions only (regions touching the item's absolute start or end are excluded), splits the item into surviving pieces, and leaves each piece as a separate item with no ripple editing. Each gap is shortened to the Remaining Gap percentage, fades are applied to newly exposed piece edges, and one undo point is created per operation. If an edit fails partway through, Pace-Maker attempts to roll the undo block back.
+- **Clip spacing presets** move the selected item so it starts the chosen pause after the nearest preceding clip on the same track. The preceding clip is the one with the latest ending position among items that start before the selected item. The tool requires exactly one selected item and a preceding item; it does not use ripple editing or resolve collisions with later items.
+  - Click a millisecond field to edit it. Type digits, use Backspace to delete, press Enter to commit, or press Esc to cancel. Clicking elsewhere (or switching to the other field) commits the edited value. Press the adjacent **APPLY** button to move the selected clip.
+
 ## Selection and safety
 
 - Pace-Maker requires exactly one selected media item for analysis and editing.
 - Selecting no items or multiple items clears the current analysis and displays a status message.
 - Automatic analysis never trims, splits, deletes, or moves media.
+- **Analysis is refused for any clip longer than 60 seconds.** The current analysis is cleared and Pace-Maker displays a status message instead of scanning.
 - Trim Clip Edges and Cut & Scoot operate only on the currently selected item after validating that the analysis matches it.
-- Existing undo points and editing rollback behaviour are retained.
-- Cut & Scoot continues to leave surviving pieces as separate items and does not use ripple editing.
+- Spacing presets require exactly one selected item and move only that item.
+- Cut & Scoot leaves surviving pieces as separate items and does not use ripple editing.
+- Each editing operation creates one undo point. Failed Cut & Scoot and Trim Clip Edges edits are rolled back or restored as far as REAPER's undo system allows.
+- Failed audio-accessor reads during the main analysis pass stop analysis. Failed reads during boundary refinement fall back to the nominal boundary.
 - If the main script is not running, each action script displays a warning rather than attempting an edit.
 
 ## Persistent settings
 
-These values are saved in REAPER's persistent ExtState storage:
+These values are saved in REAPER's persistent ExtState storage and restored on launch:
 
 - Maximum volume threshold
 - Minimum region length
 - Transition duration
 - Waveform scale
 - Remaining gap percentage
+- Default fade
+- Intelligent boundaries
 - Sentence pause
 - Paragraph pause
 
-## Important testing note
+The internal ExtState namespace is kept stable across releases so existing saved settings and Action List commands continue to work.
 
-This version has been prepared from the supplied v1.4 source, but it has not been run inside REAPER in this environment. Test it first on a duplicated item or a copy of a project. In particular, verify automatic selection changes, each Action List command, and undo behaviour before using it on important recordings.
+## Testing note
+
+Pace-Maker edits audio and relies on REAPER's undo system. Before using v1.0 on important recordings, test it on a duplicated item or a copy of the project. In particular verify automatic selection changes, the 60-second analysis limit, each Action List command, failed-edit rollback, and one-undo-point behaviour.

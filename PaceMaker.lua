@@ -21,6 +21,7 @@
       - Adjustable remaining gap after Cut & Scoot
       - Two configurable clip-spacing presets
       - Automatically scans when the selected audio item changes
+      - Refuses to scan clips longer than 60 seconds
       - Manual RESCAN action
       - REAPER Action List commands for keyboard shortcuts
       - Persistent user settings
@@ -33,7 +34,7 @@
 ]]
 
 local SCRIPT_NAME = "Pace-Maker"
-local VERSION = "1.7"
+local VERSION = "1.0"
 
 ------------------------------------------------------------
 -- SETTINGS
@@ -54,6 +55,9 @@ local MIN_HEIGHT = 780
 local threshold_db = -55
 local minimum_length_ms = 250
 local transition_ms = 50
+
+-- Hard safety limit: analysis is refused for clips longer than this.
+local MAX_SCAN_SECONDS = 60
 
 -- Automatic fades applied only to newly created edit boundaries.
 local fade_ms = 10
@@ -109,6 +113,7 @@ local status_message = "Select one audio item. Analysis updates automatically."
 local refined_edge_trim_start = nil
 local refined_edge_trim_end = nil
 local update_edge_refinement = nil
+local update_command_heartbeat = nil
 
 
 ------------------------------------------------------------
@@ -123,7 +128,10 @@ end
 -- PERSISTENT SETTINGS
 ------------------------------------------------------------
 
+-- Internal ExtState namespaces are intentionally kept stable so existing
+-- saved settings and Action List commands keep working across releases.
 local EXT_SECTION = "PaceMaker_v15"
+local COMMAND_SECTION = "PaceMaker_v15"
 
 local function save_settings()
     reaper.SetExtState(EXT_SECTION, "threshold_db", tostring(threshold_db), true)
@@ -405,6 +413,14 @@ local function analyze_item()
         return false, "The selected item has no usable length."
     end
 
+    if item_length > MAX_SCAN_SECONDS then
+        return false, string.format(
+            "Clip is too long to analyse: %.1f s (limit: %d s).",
+            item_length,
+            MAX_SCAN_SECONDS
+        )
+    end
+
     accessor = reaper.CreateTakeAudioAccessor(take)
 
     if not accessor then
@@ -427,6 +443,11 @@ local function analyze_item()
     )
 
     for window = 0, window_count - 1 do
+
+        -- Keep Action List shortcuts alive during long analyses.
+        if update_command_heartbeat and window % 32 == 0 then
+            update_command_heartbeat()
+        end
 
         local offset = window * WINDOW_SECONDS
         local remaining = item_length - offset
@@ -593,7 +614,11 @@ local function rebuild_regions()
             local minimum_boundary_gap =
                 REFINEMENT_STEP_MS / 1000
 
-            for _, region in ipairs(regions) do
+            for region_index, region in ipairs(regions) do
+                if update_command_heartbeat and region_index % 16 == 1 then
+                    update_command_heartbeat()
+                end
+
                 local midpoint = (
                     region.nominal_start_offset
                     + region.nominal_end_offset
@@ -1034,6 +1059,8 @@ local function perform_cut_and_scoot()
     reaper.PreventUIRefresh(1)
     reaper.Undo_BeginBlock2(0)
 
+    local edit_changed = false
+
     local success, result = pcall(function()
 
         ----------------------------------------------------
@@ -1058,6 +1085,8 @@ local function perform_cut_and_scoot()
             if not right_piece then
                 error("REAPER could not split the selected item.")
             end
+
+            edit_changed = true
 
             segments[#segments + 1] = {
                 item = current_piece,
@@ -1216,12 +1245,26 @@ local function perform_cut_and_scoot()
 
     if not success then
 
-        reaper.Undo_DoUndo2(0)
+        local rollback_ok = true
+        if edit_changed then
+            rollback_ok = reaper.Undo_DoUndo2(0) ~= false
+        end
         reaper.UpdateArrange()
 
-        return false,
-            tostring(result)
-            .. "\n\nThe incomplete edit was rolled back."
+        local message = tostring(result)
+        if edit_changed then
+            if rollback_ok then
+                message = message
+                    .. "\n\nThe incomplete edit was rolled back."
+            else
+                message = message
+                    .. "\n\nREAPER could not roll back the incomplete edit. Check the project before continuing."
+            end
+        else
+            message = message .. "\n\nNo edit was made."
+        end
+
+        return false, message
     end
 
     reaper.UpdateArrange()
@@ -1253,7 +1296,9 @@ local function get_layout()
     layout.controls_y = layout.wave_y + layout.wave_h + 38
 
     layout.slider_x = margin + 180
-    layout.slider_w = math.max(100, content_width - 205)
+    -- Reserve space on the right for the longest value label
+    -- (for example "-80.0 dBFS").
+    layout.slider_w = math.max(100, content_width - 295)
 
     layout.preset_y = layout.controls_y + 294
     layout.preset_group_gap = 18
@@ -1917,11 +1962,25 @@ local function apply_clip_spacing_preset(pause_ms)
         target_position
     )
 
+    if not moved then
+        -- Restore the original position in case REAPER reported failure
+        -- after changing the item.
+        reaper.SetMediaItemInfo_Value(
+            selected_item,
+            "D_POSITION",
+            selected_position
+        )
+    end
+
     reaper.PreventUIRefresh(-1)
 
     if not moved then
-        reaper.Undo_EndBlock2(0, "Pace-Maker: Apply clip spacing preset", -1)
-        reaper.Undo_DoUndo2(0)
+        reaper.Undo_EndBlock2(
+            0,
+            "Pace-Maker: Apply clip spacing preset (cancelled)",
+            -1
+        )
+        reaper.UpdateArrange()
         status_message = "REAPER could not move the selected clip."
         return false
     end
@@ -1937,6 +1996,9 @@ local function apply_clip_spacing_preset(pause_ms)
     -- Refresh the analysis immediately so the waveform and detected
     -- regions reflect the clip's new state and position.
     local scanned = scan_selected_item()
+    last_selection_signature = get_selection_signature()
+    pending_selection_signature = nil
+    pending_selection_since = nil
 
     if scanned then
         status_message = string.format(
@@ -2169,6 +2231,8 @@ local function handle_trim_clip_edges()
     -- Rebuild the analysis from the newly trimmed item immediately.
     local scanned = scan_selected_item()
     last_selection_signature = get_selection_signature()
+    pending_selection_signature = nil
+    pending_selection_since = nil
 
     if scanned then
         status_message = string.format(
@@ -2235,7 +2299,10 @@ local function handle_cut_and_scoot()
 
     if not success then
 
-        status_message = result
+        clear_analysis(result)
+        last_selection_signature = nil
+        pending_selection_signature = nil
+        pending_selection_since = nil
 
         if result ~= "Edit cancelled." then
             reaper.ShowMessageBox(
@@ -2255,6 +2322,9 @@ local function handle_cut_and_scoot()
     -- Clear the old analysis; the next single-item selection is analysed
     -- automatically by the selection monitor.
     clear_analysis("Edit complete. Select the next clip to analyse it automatically.")
+    last_selection_signature = get_selection_signature()
+    pending_selection_signature = nil
+    pending_selection_since = nil
 
     status_message = string.format(
         "Edit complete: %d pieces created. Compressed %.2f seconds; %.0f%% of each gap remains. Select the next clip for automatic analysis.",
@@ -2306,18 +2376,22 @@ end
 local function update_selection_analysis()
     local signature, selected_item = get_selection_signature()
 
-    if signature ~= last_selection_signature
-        and signature ~= pending_selection_signature then
-        pending_selection_signature = signature
-        pending_selection_since = reaper.time_precise()
-    end
-
-    if pending_selection_signature
-        and reaper.time_precise() - pending_selection_since >= selection_scan_delay then
-
-        last_selection_signature = pending_selection_signature
+    if signature == last_selection_signature then
         pending_selection_signature = nil
         pending_selection_since = nil
+        return
+    end
+
+    if signature ~= pending_selection_signature then
+        pending_selection_signature = signature
+        pending_selection_since = reaper.time_precise()
+        return
+    end
+
+    if reaper.time_precise() - pending_selection_since >= selection_scan_delay then
+        pending_selection_signature = nil
+        pending_selection_since = nil
+        last_selection_signature = signature
 
         if not selected_item then
             if signature == "count:0" then
@@ -2369,7 +2443,6 @@ end
 -- REAPER ACTION-LIST COMMAND BRIDGE
 ------------------------------------------------------------
 
-local COMMAND_SECTION = "PaceMaker_v15"
 local last_command_message = ""
 
 local function process_external_command()
@@ -2402,7 +2475,7 @@ local function process_external_command()
     end
 end
 
-local function update_command_heartbeat()
+update_command_heartbeat = function()
     reaper.SetExtState(COMMAND_SECTION, "running", "1", false)
     reaper.SetExtState(COMMAND_SECTION, "heartbeat", tostring(reaper.time_precise()), false)
 end
@@ -2428,7 +2501,8 @@ local function handle_mouse()
 
         local slider_y = layout.controls_y
 
-        -- Clicking elsewhere commits an edited preset value.
+        -- Commit an edited preset value before changing focus or
+        -- clicking somewhere else.
         local clicked_in_sentence_input = point_inside(
             mouse_x, mouse_y,
             layout.sentence_controls.input_x,
@@ -2445,10 +2519,17 @@ local function handle_mouse()
             layout.paragraph_controls.input_h
         )
 
-        if preset_field_focus
-            and not clicked_in_sentence_input
-            and not clicked_in_paragraph_input then
-            commit_preset_field()
+        if preset_field_focus then
+            local clicked_focus = nil
+            if clicked_in_sentence_input then
+                clicked_focus = "sentence"
+            elseif clicked_in_paragraph_input then
+                clicked_focus = "paragraph"
+            end
+
+            if clicked_focus ~= preset_field_focus then
+                commit_preset_field()
+            end
         end
 
         ----------------------------------------------------
@@ -2534,7 +2615,9 @@ local function handle_mouse()
             layout.button_w,
             layout.button_h
         ) then
-            handle_trim_clip_edges()
+            if item ~= nil and #measurements > 0 then
+                handle_trim_clip_edges()
+            end
 
         ----------------------------------------------------
         -- Cut & Scoot button
@@ -2547,7 +2630,9 @@ local function handle_mouse()
             layout.button_w,
             layout.button_h
         ) then
-            handle_cut_and_scoot()
+            if item ~= nil and #regions > 0 then
+                handle_cut_and_scoot()
+            end
 
         ----------------------------------------------------
         -- Sentence and paragraph spacing value fields
@@ -2638,23 +2723,13 @@ save_settings()
 
 -- Clear stale command state from an interrupted previous run.
 reaper.SetExtState(COMMAND_SECTION, "command", "", false)
-reaper.SetExtState(COMMAND_SECTION, "running", "1", false)
+update_command_heartbeat()
 
-local success, error_message = analyze_item()
+scan_selected_item()
 
-if success then
-    rebuild_regions()
-
-    status_message = string.format(
-        "Analysis ready: %d quiet regions detected.",
-        #regions
-    )
-else
-    status_message = error_message
-end
-
-local initial_signature = get_selection_signature()
-last_selection_signature = initial_signature
+last_selection_signature = get_selection_signature()
+pending_selection_signature = nil
+pending_selection_since = nil
 
 gfx.init(
     SCRIPT_NAME .. " - v" .. VERSION,

@@ -10,7 +10,7 @@ local now = reaper.time_precise()
 
 if not running or not heartbeat or (now - heartbeat) > 2.0 then
     reaper.ShowMessageBox(
-        "Pace-Maker is not running.\n\nOpen the main Pace-Maker v1.5 script first, then try this action again.",
+        "Pace-Maker is not running.\n\nOpen the main Pace-Maker script (PaceMaker.lua) first, then try this action again.",
         "Pace-Maker",
         0
     )
