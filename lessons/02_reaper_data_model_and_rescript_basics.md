@@ -3,7 +3,7 @@ project: pacemaker
 lesson: 02
 title: REAPER Data Model and ReaScript Basics
 topics: [reaper_media_items, reaper_takes, rescript_lifecycle, event_loop, lua_tables]
-status: unread
+status: read
 updated: 2026-12-29
 ---
 

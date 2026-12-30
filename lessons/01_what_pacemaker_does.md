@@ -3,7 +3,7 @@ project: pacemaker
 lesson: 01
 title: What PaceMaker Does
 topics: [audio_editing_workflow, non_destructive_editing, analysis_preview_edit, reaper_media_items, undo_model]
-status: unread
+status: read
 updated: 2026-12-29
 ---
 

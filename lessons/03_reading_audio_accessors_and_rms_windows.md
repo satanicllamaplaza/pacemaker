@@ -3,7 +3,7 @@ project: pacemaker
 lesson: 03
 title: Reading Audio: Accessors and RMS Windows
 topics: [audio_accessors, pcm_audio, audio_buffers, rms, dbfs, windowing, resource_lifecycle]
-status: unread
+status: read
 updated: 2026-12-29
 ---
 

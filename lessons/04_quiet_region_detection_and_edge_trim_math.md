@@ -3,7 +3,7 @@ project: pacemaker
 lesson: 04
 title: Quiet Region Detection and Edge Trim Math
 topics: [amplitude_thresholding, audio_region_detection, transition_margin, edge_trimming, windowing]
-status: unread
+status: read
 updated: 2026-12-29
 ---
 

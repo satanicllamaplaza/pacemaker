@@ -30,10 +30,10 @@ the interface, shortcut command bridge, and release/testing practices.
 
 ## Progress checklist
 
-- [ ] [01 — What PaceMaker Does](01_what_pacemaker_does.md)
-- [ ] [02 — REAPER Data Model and ReaScript Basics](02_reaper_data_model_and_rescript_basics.md)
-- [ ] [03 — Reading Audio: Accessors and RMS Windows](03_reading_audio_accessors_and_rms_windows.md)
-- [ ] [04 — Quiet Region Detection and Edge Trim Math](04_quiet_region_detection_and_edge_trim_math.md)
+- [x] [01 — What PaceMaker Does](01_what_pacemaker_does.md)
+- [x] [02 — REAPER Data Model and ReaScript Basics](02_reaper_data_model_and_rescript_basics.md)
+- [x] [03 — Reading Audio: Accessors and RMS Windows](03_reading_audio_accessors_and_rms_windows.md)
+- [x] [04 — Quiet Region Detection and Edge Trim Math](04_quiet_region_detection_and_edge_trim_math.md)
 - [ ] [05 — Intelligent Boundary Refinement](05_intelligent_boundary_refinement.md)
 - [ ] [06 — Selection Tracking, Stale-State Guards, and Action Availability](06_selection_tracking_and_action_availability.md)
 - [ ] [07 — Trim Clip Edges Safely](07_trim_clip_edges_safely.md)
