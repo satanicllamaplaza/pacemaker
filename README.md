@@ -1,3 +1,5 @@
+> **AI disclosure:** Built as part of my personal learning program with heavy AI assistance. [Read the full AI disclosure](AI_DISCLAIMER.md).
+
 # PaceMaker v1.0
 
 PaceMaker is a REAPER Lua tool for detecting quiet regions and tightening spoken-word audio.
